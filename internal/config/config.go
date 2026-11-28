@@ -193,6 +193,11 @@ func (c Config) Limits() map[string]Range {
 // restim's default funscript kit ranges.
 func RestimDefaultsRanges(c Config) Config {
 	c.RestimTarget = "defaults"
+	// Listening tests on the defaults target: analysing the estimated
+	// electrode current instead of the audio kept the quiet/loud balance
+	// between sections closer to the box (fewer capped stretches, smaller
+	// jumps where the louder channel changes), at restim_gain 1.
+	c.Circuit.Enabled = true
 	r := make(map[string]Range, len(c.Ranges))
 	for k, v := range c.Ranges {
 		r[k] = v

@@ -141,6 +141,7 @@ for the settings it will be played with, so stimconv offers two targets
 | restim changes | **Little to none**: only the device wizard (carrier range 300–2000 Hz, your amplitude) | Device wizard, **funscript kit ranges** (frequency 300–2000 Hz, pulse width 4–20) and the volume tab (tau 0, burst gap and pulse-frequency normalisation off) |
 | Carrier | 500–1000 Hz (restim's kit range) | 300–2000 Hz (FOC-Stim's full range) |
 | Pulse width | up to 10 cycles | up to 20 cycles |
+| Level analysis | estimated electrode current (circuit model on): keeps quiet and loud sections closer to the box, with less capping | the audio level as recorded (circuit model off) |
 | Volume | the recorded level, pre-compensated for restim's tau and pulse-frequency scaling; capped at 100% where that is not enough (reported). Matched by listening: original box at DAC 75 %, knob 45 % ≈ FOC-Stim knob 50 % at 120 mA | the recorded level; volume 100% drives the full amplitude |
 | Best for | sharing scripts, or any restim you don't want to reconfigure | the closest match to the original track, especially high-carrier tracks and long bursts |
 

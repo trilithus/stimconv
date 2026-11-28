@@ -111,9 +111,12 @@ func TestBuiltins(t *testing.T) {
 				t.Errorf("%s copy: range %s = %v, want restim's %v", b.Name, k, r, config.RestimKitRanges[k])
 			}
 		}
-		got.RestimTarget, got.Ranges = want.RestimTarget, want.Ranges
+		if !got.Circuit.Enabled {
+			t.Errorf("%s copy: circuit model off", b.Name)
+		}
+		got.RestimTarget, got.Ranges, got.Circuit.Enabled = want.RestimTarget, want.Ranges, want.Circuit.Enabled
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("%s copy differs in more than the restim target", b.Name)
+			t.Errorf("%s copy differs in more than the restim target and circuit model", b.Name)
 		}
 	}
 	for _, b := range base {

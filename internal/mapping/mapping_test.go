@@ -533,6 +533,7 @@ func restimDefaultPlay(cfg config.Config, vol, fc, pf, pw float64) (level, rate 
 // restim's untouched volume tab and funscript kit.
 func TestRestimDefaultsRoundTrip(t *testing.T) {
 	cfg := config.Default()
+	cfg.Circuit.Enabled = false // levels below are audio levels; this tests restim's compensation
 	gain := RestimGain(cfg)
 	if gain != 1 {
 		t.Fatalf("RestimGain %v, want 1 (the recorded level)", gain)
@@ -588,6 +589,7 @@ func TestRestimDefaultsRoundTrip(t *testing.T) {
 // derating; it is capped and the run says by how much.
 func TestRestimDefaultsCapsAndWarns(t *testing.T) {
 	cfg := config.Default()
+	cfg.Circuit.Enabled = false // levels below are audio levels; this tests restim's compensation
 	res := run(t, 4, cfg, func(t float64) (float64, float64) {
 		v := 0.95 * math.Sin(2*math.Pi*500*t)
 		return v, v
@@ -614,6 +616,7 @@ func TestRestimDefaultsCapsAndWarns(t *testing.T) {
 // strong (volume x burst efficacy) as the short one would have.
 func TestRestimDefaultsLongPulsesWhenCapped(t *testing.T) {
 	cfg := config.Default()
+	cfg.Circuit.Enabled = false // levels below are audio levels; this tests restim's compensation
 	sine := func(a float64) func(t float64) (float64, float64) {
 		return func(t float64) (float64, float64) {
 			v := a * math.Sin(2*math.Pi*2000*t) // played at the kit's 1 kHz ceiling
