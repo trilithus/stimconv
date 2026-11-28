@@ -57,6 +57,23 @@ func RestimPulseScale(hz float64) float64 {
 	return math.Min(norm(0)/norm(hz), 1)
 }
 
+// BurstTauS is the time constant of BurstEfficacy. Ward & Lucas-Toumbourou
+// (2007) and Ward & Chuen (2009) found kHz AC sensory thresholds falling as
+// bursts lengthen down to about 7 ms (at 50 Hz bursts); 2.5 ms puts 94 % of
+// the effect within those 7 ms. A fit to the abstracts' trend, not a
+// measured constant.
+const BurstTauS = 2.5e-3
+
+// BurstEfficacy is the relative strength of a kHz burst of d seconds at
+// equal current, 1 - exp(-d/BurstTauS): the inverse of its relative sensory
+// threshold. A 4.3 ms burst rates 0.82, a 10 ms burst 0.98.
+func BurstEfficacy(d float64) float64 {
+	if d <= 0 {
+		return 0
+	}
+	return 1 - math.Exp(-d/BurstTauS)
+}
+
 // Beat returns the interferential beat frequency of two carriers.
 func Beat(fA, fB float64) float64 { return math.Abs(fA - fB) }
 

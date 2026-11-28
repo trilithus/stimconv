@@ -83,7 +83,7 @@ func init() {
 		cfg := b.cfg
 		defs = append(defs, Builtin{
 			Name: strings.TrimSuffix(b.Name, "]") + restimDefaults + "]",
-			Desc: b.Desc + " For restim with its volume tab and funscript kit left at their defaults: only the device wizard needs changing. Carriers stay within 500-1000 Hz and pulses within 10 cycles; volume 100% drives about half the waveform amplitude.",
+			Desc: b.Desc + " For restim with its volume tab and funscript kit left at their defaults: only the device wizard needs changing. Carriers stay within 500-1000 Hz and pulses within 10 cycles.",
 			cfg:  func() config.Config { return config.RestimDefaultsRanges(cfg()) },
 		})
 	}

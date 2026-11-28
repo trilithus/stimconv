@@ -68,6 +68,7 @@ func Map(f *analysis.Features, cfg config.Config) (*Result, error) {
 	pw := make([]float64, n)
 	pr := make([]float64, n)
 	rnd := make([]float64, n)
+	modes := make([]int, n)
 	var e [4][]float64
 	for i := range e {
 		e[i] = make([]float64, n)
@@ -192,6 +193,7 @@ func Map(f *analysis.Features, cfg config.Config) (*Result, error) {
 			sh.mode = ModeSilent
 		}
 		modeCount[sh.mode]++
+		modes[i] = sh.mode
 		vol[i] = v
 		carrier[i] = clampCount(sh.carrier, foc["frequency"], &cnt.carrierLow, &cnt.carHi)
 		if sh.mode != ModeSilent {
@@ -206,8 +208,9 @@ func Map(f *analysis.Features, cfg config.Config) (*Result, error) {
 	}
 	holdThroughSilence(vol, carrier, pf, pw, pr, rnd)
 	normalizeVolume(vol, cfg)
+	var capped, capWorst float64
 	if cfg.RestimDefaults() {
-		compensateRestim(vol, carrier, pf, pw, cfg)
+		capped, capWorst = compensateRestim(vol, carrier, pf, pw, modes, cfg)
 	}
 
 	res := &Result{ModeTime: map[string]float64{}, Multiplexed: float64(muxSteps) / float64(n)}
@@ -235,6 +238,9 @@ func Map(f *analysis.Features, cfg config.Config) (*Result, error) {
 		add("pulse_interval_random", rnd)
 	}
 	res.Warnings = append(res.Warnings, cnt.warnings(cfg, foc)...)
+	if capped >= 0.001 {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%.1f%% of the active time restim's default tau and pulse-frequency scaling could not be fully undone (volume capped at 100%%); those moments play up to %.1f dB weaker than recorded (lower restim_gain to keep them, at the cost of overall level)", 100*capped, 20*math.Log10(capWorst)))
+	}
 	res.Warnings = append(res.Warnings, rangeWarnings(res.Axes)...)
 	return res, nil
 }
@@ -607,25 +613,17 @@ func rangeWarnings(axes []*funscript.Axis) []string {
 	return w
 }
 
-// RestimGain is the factor RestimTarget "defaults" scales the volume by to
-// leave headroom for compensating restim's default processing: volume 1
-// then drives this fraction of restim's waveform amplitude, at every carrier
-// and pulse rate. It is the smallest product of restim's volume factors over
-// the carriers and rates the funscript ranges allow (the lowest carrier for
-// the tau derating with "current" intensity, the highest rate for the
-// pulse-frequency normalisation), so a full-level step never needs more
-// than volume 1. 1 for the "tuned" target.
+// RestimGain is the factor RestimTarget "defaults" scales the compensated
+// volume by (Config.RestimGain; 1 for the "tuned" target). At 1 the volume
+// is the recorded level with restim's default scaling undone, which a
+// listening test matched to the original box (DAC 75 %, box knob 45 %)
+// against FOC-Stim at knob 50 % and 120 mA. A step that would need more
+// than volume 1 is capped (see compensateRestim).
 func RestimGain(cfg config.Config) float64 {
 	if !cfg.RestimDefaults() {
 		return 1
 	}
-	lim := cfg.Limits()
-	g := physio.RestimPulseScale(math.Min(cfg.MaxPulseHz(), 1/cfg.MinPauseS()))
-	if cfg.Intensity != "effective" {
-		// "effective" volume is written for restim's derating already
-		g *= physio.RestimDerating(cfg.RefCarrierHz, lim["frequency"].Min, cfg.TauUS*1e-6)
-	}
-	return g
+	return cfg.RestimGain
 }
 
 // compensateRestim makes restim's default volume tab play what the axes
@@ -634,12 +632,26 @@ func RestimGain(cfg config.Config) float64 {
 // the pause that keeps the intended rate. The volume is divided by the
 // pulse-frequency normalisation restim applies at that rate and, for
 // "current" intensity, by its tau derating at the carrier, then scaled by
-// RestimGain. Width and carrier are taken as restim reads them: clipped to
-// the funscript ranges, the width to restim's 3-20 cycles and 35 ms.
-func compensateRestim(vol, carrier, pf, pw []float64, cfg config.Config) {
+// RestimGain and capped at 1. Width and carrier are taken as restim reads
+// them: clipped to the funscript ranges, the width to restim's 3-20 cycles
+// and 35 ms.
+//
+// A steady step (continuous or volume-rendered rhythm) that would need more
+// than volume 1 switches to the longest pulse the ranges allow and the
+// minimum pause (under restim's defaults 10 cycles + 10 ms: 10 ms on at
+// 50 Hz instead of 4.3 ms at 70 Hz at a 1 kHz carrier). Longer bursts lower
+// the sensory threshold (physio.BurstEfficacy), so the volume it needs is
+// divided by that gain, which keeps the felt level continuous across the
+// switch. Rhythm pulses keep their width, which carries the rhythm.
+//
+// It returns the fraction of active steps still capped and the largest
+// shortfall (needed / written volume).
+func compensateRestim(vol, carrier, pf, pw []float64, modes []int, cfg config.Config) (capped, worst float64) {
 	tau := cfg.TauUS * 1e-6
 	gain := RestimGain(cfg)
-	pwLim := config.Range{Min: config.FOCLimits["pulse_width"].Min, Max: config.FOCLimits["pulse_width"].Max}
+	pwLim := config.FOCLimits["pulse_width"]
+	active, over := 0, 0
+	worst = 1
 	for i := range vol {
 		fc := clamp(carrier[i], cfg.Ranges["frequency"])
 		w := math.Min(clamp(clamp(pw[i], cfg.Ranges["pulse_width"]), pwLim)/fc, config.FOCMaxPulseS)
@@ -649,6 +661,30 @@ func compensateRestim(vol, carrier, pf, pw []float64, cfg config.Config) {
 		if cfg.Intensity != "effective" {
 			c *= math.Min(physio.RestimDerating(cfg.RefCarrierHz, fc, tau), 1) // restim clips it
 		}
-		vol[i] = math.Min(vol[i]*gain/c, 1)
+		need := vol[i] * gain / c
+		if need > 1 && (modes[i] == ModeSteady || modes[i] == ModeVolume) {
+			wl := math.Min(math.Min(cfg.Ranges["pulse_width"].Max, pwLim.Max), config.FOCMaxPulseS*fc) / fc // s
+			if wl > w {
+				pl := cfg.MinPauseS()
+				cl := physio.RestimPulseScale(1/(wl+pl)) * physio.BurstEfficacy(wl) / physio.BurstEfficacy(w)
+				if cfg.Intensity != "effective" {
+					cl *= math.Min(physio.RestimDerating(cfg.RefCarrierHz, fc, tau), 1)
+				}
+				pw[i], pf[i] = wl*fc, 1/pl
+				need = vol[i] * gain / cl
+			}
+		}
+		if vol[i] > 0 {
+			active++
+			if need > 1 {
+				over++
+				worst = math.Max(worst, need)
+			}
+		}
+		vol[i] = math.Min(need, 1)
 	}
+	if active == 0 {
+		return 0, 1
+	}
+	return float64(over) / float64(active), worst
 }

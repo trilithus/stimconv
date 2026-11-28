@@ -534,8 +534,8 @@ func restimDefaultPlay(cfg config.Config, vol, fc, pf, pw float64) (level, rate 
 func TestRestimDefaultsRoundTrip(t *testing.T) {
 	cfg := config.Default()
 	gain := RestimGain(cfg)
-	if want := physio.RestimPulseScale(100) * physio.RestimDerating(2000, 500, 355e-6); math.Abs(gain-want) > 1e-12 {
-		t.Fatalf("RestimGain %v, want %v (100 Hz normalisation at a 500 Hz carrier)", gain, want)
+	if gain != 1 {
+		t.Fatalf("RestimGain %v, want 1 (the recorded level)", gain)
 	}
 	for _, c := range []struct {
 		name     string
@@ -581,5 +581,62 @@ func TestRestimDefaultsRoundTrip(t *testing.T) {
 		if m := levels[len(levels)/2]; math.Abs(m-0.5) > 0.03 {
 			t.Errorf("%s: restim delivers %.3f of the amplitude / gain, want the recorded 0.5", c.name, m)
 		}
+	}
+}
+
+// A loud step at a low carrier needs more than volume 1 to undo restim's
+// derating; it is capped and the run says by how much.
+func TestRestimDefaultsCapsAndWarns(t *testing.T) {
+	cfg := config.Default()
+	res := run(t, 4, cfg, func(t float64) (float64, float64) {
+		v := 0.95 * math.Sin(2*math.Pi*500*t)
+		return v, v
+	})
+	if v := med(axis(res, "volume"), 1, 3); v != 1 {
+		t.Errorf("volume %.3f, want capped at 1", v)
+	}
+	if !warned(res, "could not be fully undone") {
+		t.Errorf("expected a cap warning, got %v", res.Warnings)
+	}
+	cfg.RestimGain = 0.5 // enough headroom: no cap
+	res = run(t, 4, cfg, func(t float64) (float64, float64) {
+		v := 0.95 * math.Sin(2*math.Pi*500*t)
+		return v, v
+	})
+	if warned(res, "could not be fully undone") {
+		t.Errorf("gain 0.5 should leave room: %v", res.Warnings)
+	}
+}
+
+// A loud steady section that hits the volume cap switches to the longest
+// pulse (10 cycles + 10 ms gap under restim's defaults); a quieter one keeps
+// the 70 Hz train. Through restim, the long-pulse step plays at least as
+// strong (volume x burst efficacy) as the short one would have.
+func TestRestimDefaultsLongPulsesWhenCapped(t *testing.T) {
+	cfg := config.Default()
+	sine := func(a float64) func(t float64) (float64, float64) {
+		return func(t float64) (float64, float64) {
+			v := a * math.Sin(2*math.Pi*2000*t) // played at the kit's 1 kHz ceiling
+			return v, v
+		}
+	}
+	quiet := run(t, 4, cfg, sine(0.4))
+	loud := run(t, 4, cfg, sine(0.8))
+	pwQ, pwL := med(axis(quiet, "pulse_width"), 1, 3), med(axis(loud, "pulse_width"), 1, 3)
+	if math.Abs(pwQ-(1.0/70-0.01)*1000) > 0.1 {
+		t.Errorf("quiet: %.2f cycles, want the 70 Hz train's 4.3", pwQ)
+	}
+	if pwL != 10 {
+		t.Errorf("loud: %.2f cycles, want the kit's 10", pwL)
+	}
+	_, rate := restimDefaultPlay(cfg, 1, 1000, med(axis(loud, "pulse_frequency"), 1, 3), pwL)
+	if math.Abs(rate-50) > 0.5 {
+		t.Errorf("loud: restim plays %.1f pulses/s, want 50 (10 ms + 10 ms)", rate)
+	}
+	// felt level: the loud step must not play weaker than the capped short train
+	lvL, _ := restimDefaultPlay(cfg, med(axis(loud, "volume"), 1, 3), 1000, med(axis(loud, "pulse_frequency"), 1, 3), pwL)
+	lvS, _ := restimDefaultPlay(cfg, 1, 1000, 100, (1.0/70-0.01)*1000)
+	if felt, short := lvL*physio.BurstEfficacy(0.010), lvS*physio.BurstEfficacy(0.0043); felt < short-1e-9 {
+		t.Errorf("long pulses felt %.3f < capped short train %.3f", felt, short)
 	}
 }

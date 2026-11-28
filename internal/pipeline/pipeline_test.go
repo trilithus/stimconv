@@ -344,8 +344,8 @@ func TestRestimSettingsDefaultsTarget(t *testing.T) {
 		if s.Change && s.Where != "Device wizard" {
 			t.Errorf("%s: only the device wizard may change", s.Name)
 		}
-		if s.Name == "Waveform amplitude [mA]" && !strings.Contains(s.Need, "48%") {
-			t.Errorf("amplitude row %q should give the headroom (48%%)", s.Need)
+		if s.Name == "Waveform amplitude [mA]" && !strings.Contains(s.Need, "gain 1") {
+			t.Errorf("amplitude row %q should give the gain", s.Need)
 		}
 	}
 }

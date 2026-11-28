@@ -85,8 +85,8 @@ func RestimSettings(cfg config.Config, axes []*funscript.Axis) []RestimSetting {
 			add(wizard, "Maximum frequency [Hz]", fmt.Sprintf("%g or higher", hi), fmt.Sprintf("%g", restimMaxCarrier), hi > restimMaxCarrier)
 		}
 	}
-	if g := mapping.RestimGain(cfg); g < 1 {
-		add(wizard, "Waveform amplitude [mA]", fmt.Sprintf("your choice: a full-level recording drives %.0f%% of this current (the volume leaves headroom to undo restim's default tau and pulse-frequency scaling)", 100*g), fmt.Sprintf("%g", restimAmplitudeMA), false)
+	if g := mapping.RestimGain(cfg); cfg.RestimDefaults() {
+		add(wizard, "Waveform amplitude [mA]", fmt.Sprintf("your choice: volume 100%% drives this current; the volume (gain %g) undoes restim's default tau and pulse-frequency scaling. Matched by listening: the original box at DAC 75 %%, box knob 45 %% ≈ FOC-Stim knob 50 %% at 120 mA", g), fmt.Sprintf("%g", restimAmplitudeMA), false)
 	} else {
 		add(wizard, "Waveform amplitude [mA]", "your choice: volume 100% drives this current", fmt.Sprintf("%g", restimAmplitudeMA), false)
 	}

@@ -88,8 +88,14 @@ type Config struct {
 	// by the -defaults presets), pulse_frequency is written as the burst gap
 	// restim's default reads it as, and the volume is pre-divided by restim's
 	// pulse-frequency normalisation and (with "current" intensity) its tau
-	// derating. That needs headroom: see mapping.RestimGain.
+	// derating, capped at 1 (see RestimGain).
 	RestimTarget string `json:"restim_target"`
+	// RestimGain scales the volume of RestimTarget "defaults" after restim's
+	// default scaling is undone. 1 (default) plays the recorded level; a
+	// listening test matched it to the original box at DAC 75 % / box knob
+	// 45 % with FOC-Stim at knob 50 % and 120 mA. Steps that would need more
+	// than volume 1 are capped; a lower gain keeps them at the cost of level.
+	RestimGain float64 `json:"restim_gain"`
 
 	// Intensity: "current" (peak electrode current) or "effective"
 	// (strength-duration weighted charge; restim's TauCalibration then
@@ -249,6 +255,7 @@ func Tuned() Config {
 		IFC:               "beat",
 		Position:          "track",
 		RestimTarget:      "tuned",
+		RestimGain:        1,
 		Intensity:         "current",
 		TauUS:             355,
 		RefCarrierHz:      2000,
@@ -389,6 +396,9 @@ func (c Config) Validate() error {
 	}
 	if !c.Firmware.IsZero() && c.Firmware.Major < 1 {
 		return fmt.Errorf("invalid firmware version %s", c.Firmware)
+	}
+	if c.RestimGain <= 0 {
+		return fmt.Errorf("restim_gain must be > 0")
 	}
 	if c.RefLevel < 0 {
 		return fmt.Errorf("ref_level must be >= 0 (0 = auto)")
