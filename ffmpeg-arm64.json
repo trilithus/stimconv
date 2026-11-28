@@ -1,12 +1,12 @@
 {
   "branch": "9.0",
   "variant": "winarm64-lgpl",
-  "release": "autobuild-2026-11-13-12-43",
-  "asset": "ffmpeg-n9.0.2-57-gd838f9f9ae-winarm64-lgpl-9.0.zip",
-  "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-13-12-43/ffmpeg-n9.0.2-57-gd838f9f9ae-winarm64-lgpl-9.0.zip",
-  "sha256": "f96d06a62d2a51c0786b4b4133b6919effdd4a857e5307a22bc0fe66172a3f87",
-  "version": "n9.0.2-57-gd838f9f9ae",
-  "ffmpeg_commit": "d838f9f9ae",
-  "btbn_commit": "c9fe5114060e507409f7ee07edfd82efaf25d767",
-  "updated": "2026-11-14"
+  "release": "autobuild-2026-11-27-12-42",
+  "asset": "ffmpeg-n9.0.2-982-g836df4e858-winarm64-lgpl-9.0.zip",
+  "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-27-12-42/ffmpeg-n9.0.2-982-g836df4e858-winarm64-lgpl-9.0.zip",
+  "sha256": "b8993bc0f2784dd744cd4b72d9ecf13599ef68a9ed9399548d7d24221174a429",
+  "version": "n9.0.2-982-g836df4e858",
+  "ffmpeg_commit": "836df4e858",
+  "btbn_commit": "d05871a37b5fc80e00714c708edec35c7b9ebfb0",
+  "updated": "2026-11-28"
 }
