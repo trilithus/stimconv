@@ -30,7 +30,7 @@ func (b Builtin) Config() config.Config { return b.cfg() }
 // waveform and carrier through the circuit model, quiet passages lifted.
 func normalized(topology string) func() config.Config {
 	return func() config.Config {
-		c := config.Default()
+		c := config.Tuned()
 		c.Topology = topology
 		c.Normalize, c.Gamma = "p99", 0.85
 		c.Circuit.Enabled, c.Intensity = true, "effective"
@@ -40,7 +40,7 @@ func normalized(topology string) func() config.Config {
 
 func original(topology, ifc string) func() config.Config {
 	return func() config.Config {
-		c := config.Default() // config.Default holds the original settings
+		c := config.Tuned() // the original settings
 		c.Topology, c.IFC = topology, ifc
 		return c
 	}
@@ -49,13 +49,14 @@ func original(topology, ifc string) func() config.Config {
 // mono is the original box playing a mono track on one channel: two
 // electrodes, on FOC-Stim outputs A and B (tri-phase A-B edge).
 func mono() config.Config {
-	c := config.Default()
+	c := config.Tuned()
 	c.Position, c.IFC = "ab", "off"
 	return c
 }
 
-// Builtins lists the built-in presets; the first is selected at start and
-// matches config.Default.
+// Builtins lists the built-in presets. init puts a -defaults copy of each
+// first ([tri-original-defaults], selected at start, matches
+// config.Default) and appends the -fw2-70hz copies.
 var Builtins = []Builtin{
 	{"[tri-original]", "Tri-phase. Volume follows the track exactly as recorded. Where A and B use different carriers, their beat is imitated with pulses, as on a shared common electrode.", original("joined", "beat")},
 	{"[tri-original-smooth]", "Tri-phase. As tri-original, but without imitating the beat between different carriers: the output stays continuous.", original("joined", "off")},
@@ -70,8 +71,22 @@ var Builtins = []Builtin{
 // cycle pulse_width range. They stay so existing references keep working.
 const rate70 = "-fw2-70hz"
 
+// restimDefaults suffixes the presets for an untouched restim: only the
+// device wizard (carrier limits, amplitude) changes, the volume tab and the
+// funscript kit keep their defaults (config.RestimDefaultsRanges).
+const restimDefaults = "-defaults"
+
 func init() {
 	n := len(Builtins)
+	var defs []Builtin
+	for _, b := range Builtins[:n] {
+		cfg := b.cfg
+		defs = append(defs, Builtin{
+			Name: strings.TrimSuffix(b.Name, "]") + restimDefaults + "]",
+			Desc: b.Desc + " For restim with its volume tab and funscript kit left at their defaults: only the device wizard needs changing. Carriers stay within 500-1000 Hz and pulses within 10 cycles; volume 100% drives about half the waveform amplitude.",
+			cfg:  func() config.Config { return config.RestimDefaultsRanges(cfg()) },
+		})
+	}
 	for _, b := range Builtins[:n] {
 		cfg := b.cfg
 		Builtins = append(Builtins, Builtin{
@@ -80,13 +95,16 @@ func init() {
 			cfg:  func() config.Config { return config.Rate70(cfg()) },
 		})
 	}
+	// the -defaults presets come first; [tri-original-defaults] is the default
+	Builtins = append(defs, Builtins...)
+	Default, DefaultName = Builtins[0].Name, FolderName(Builtins[0].Name)
 }
 
 // Default is the built-in preset selected at start.
-var Default = Builtins[0].Name
+var Default string // set by init
 
 // DefaultName is Default as used in output folder names.
-var DefaultName = FolderName(Default)
+var DefaultName string // set by init
 
 // Lookup returns the built-in preset called name (with or without brackets).
 func Lookup(name string) (Builtin, bool) {

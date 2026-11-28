@@ -3,6 +3,7 @@ package mapping
 import (
 	"io"
 	"math"
+	"sort"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/trilithus/stimconv/internal/circuit"
 	"github.com/trilithus/stimconv/internal/config"
 	"github.com/trilithus/stimconv/internal/funscript"
+	"github.com/trilithus/stimconv/internal/physio"
 )
 
 type sliceSource struct {
@@ -77,7 +79,7 @@ func med(a *funscript.Axis, t0, t1 float64) float64 {
 }
 
 func TestStayhLikeDual(t *testing.T) {
-	cfg := config.Default()
+	cfg := config.Tuned()
 	cfg.Topology = "dual"
 	res := run(t, 6, cfg, func(t float64) (float64, float64) {
 		ph := math.Mod(t*20, 1)
@@ -146,7 +148,7 @@ func TestContinuousTrainLongest(t *testing.T) {
 		{1000, 40, 20},
 		{1500, 1 / (20.0/1500 + 0.005), 20},
 	} {
-		cfg := config.Default()
+		cfg := config.Tuned()
 		cfg.ContinuousPulse = "longest"
 		wideRanges(&cfg)
 		res := run(t, 3, cfg, func(t float64) (float64, float64) {
@@ -163,7 +165,7 @@ func TestContinuousTrainLongest(t *testing.T) {
 		}
 	}
 	// the funscript range caps the width as restim will read it
-	cfg := config.Default()
+	cfg := config.Tuned()
 	cfg.ContinuousPulse = "longest"
 	cfg.Ranges["pulse_width"] = config.Range{Min: 4, Max: 10}
 	res := run(t, 3, cfg, func(t float64) (float64, float64) {
@@ -174,7 +176,7 @@ func TestContinuousTrainLongest(t *testing.T) {
 		t.Errorf("range 4-10: %.1f cycles at %.1f Hz", w, pf)
 	}
 
-	cfg = config.Default()
+	cfg = config.Tuned()
 	wideRanges(&cfg)
 	cfg.Firmware, cfg.ContinuousPulseHz = config.Firmware1, 100
 	res = run(t, 3, cfg, func(t float64) (float64, float64) {
@@ -194,7 +196,7 @@ func warned(res *Result, text string) bool {
 // the carrier.
 func TestContinuousTrainKeepsMinimumPause(t *testing.T) {
 	for _, carrier := range []float64{650, 800, 1000, 1500} {
-		cfg := config.Default() // the fixed 70 Hz train is the default
+		cfg := config.Tuned() // the fixed 70 Hz train is the default
 		wideRanges(&cfg)
 		res := run(t, 3, cfg, func(t float64) (float64, float64) {
 			v := 0.5 * math.Sin(2*math.Pi*carrier*t)
@@ -217,7 +219,7 @@ func TestContinuousTrainKeepsMinimumPause(t *testing.T) {
 // A high-duty rhythm keeps its rate, as the rate is the rhythm; the bursts get
 // shorter and the run says so.
 func TestHighDutyRhythmKeepsRate(t *testing.T) {
-	cfg := config.Default()
+	cfg := config.Tuned()
 	wideRanges(&cfg)
 	res := run(t, 6, cfg, func(t float64) (float64, float64) {
 		ph := math.Mod(t*50, 1)
@@ -241,7 +243,7 @@ func TestHighDutyRhythmKeepsRate(t *testing.T) {
 
 // The pause helper lowers the rate only once the pulse cannot get shorter.
 func TestFitPauseLowersRateAtMinimumWidth(t *testing.T) {
-	cfg := config.Default()
+	cfg := config.Tuned()
 	wideRanges(&cfg)
 	// 90 Hz at 400 Hz: 3 cycles are 7.5 ms, so 12.5 ms is the shortest period
 	pf, w, fit := fitPause(90, 3, 400, cfg)
@@ -257,7 +259,7 @@ func TestFitPauseLowersRateAtMinimumWidth(t *testing.T) {
 		t.Errorf("got %.2f Hz, %.2f cycles, fit %v; want it unchanged", pf, w, fit)
 	}
 	// the written carrier counts: restim's 1 kHz kit ceiling leaves less room than 2 kHz
-	kit := config.Default()
+	kit := config.Tuned()
 	kit.Ranges["frequency"] = config.Range{Min: 500, Max: 1000}
 	if _, w, fit := fitPause(70, 18.6, 2000, kit); !fit || math.Abs(w-(1.0/70-0.005)*1000) > 1e-9 {
 		t.Errorf("got %.2f cycles, fit %v; want the width to fit the 1 kHz the funscript holds", w, fit)
@@ -267,7 +269,7 @@ func TestFitPauseLowersRateAtMinimumWidth(t *testing.T) {
 // Weighted merging takes the rate from the louder channel and blends the
 // widths, which can leave no room for the pause without the final fit.
 func TestWeightedMergeKeepsMinimumPause(t *testing.T) {
-	cfg := config.Default()
+	cfg := config.Tuned()
 	wideRanges(&cfg)
 	burst := func(t, rate, duty float64) float64 {
 		if math.Mod(t*rate, 1) < duty {
@@ -283,7 +285,7 @@ func TestWeightedMergeKeepsMinimumPause(t *testing.T) {
 
 // Every mode at the default kit ranges, where carriers and widths get clipped.
 func TestKitRangesKeepMinimumPause(t *testing.T) {
-	cfg := config.Default()
+	cfg := config.Tuned()
 	res := run(t, 6, cfg, func(t float64) (float64, float64) {
 		switch {
 		case t < 2: // steady, above the kit's carrier ceiling
@@ -301,7 +303,7 @@ func TestKitRangesKeepMinimumPause(t *testing.T) {
 }
 
 func TestCrossfadeDualBlend(t *testing.T) {
-	cfg := config.Default()
+	cfg := config.Tuned()
 	cfg.Topology = "dual"
 	cfg.Overlap = "blend"
 	res := run(t, 8, cfg, func(t float64) (float64, float64) {
@@ -322,7 +324,7 @@ func TestCrossfadeDualBlend(t *testing.T) {
 }
 
 func TestJoinedIFCBeat(t *testing.T) {
-	cfg := config.Default()
+	cfg := config.Tuned()
 	cfg.Topology = "joined"
 	res := run(t, 4, cfg, func(t float64) (float64, float64) {
 		return 0.4 * math.Sin(2*math.Pi*800*t), 0.4 * math.Sin(2*math.Pi*900*t)
@@ -336,7 +338,7 @@ func TestJoinedIFCBeat(t *testing.T) {
 }
 
 func TestJoinedMonoIsNeutral(t *testing.T) {
-	cfg := config.Default()
+	cfg := config.Tuned()
 	cfg.Topology = "joined"
 	res := run(t, 3, cfg, func(t float64) (float64, float64) {
 		v := 0.4 * math.Sin(2*math.Pi*800*t)
@@ -358,7 +360,7 @@ func TestJoinedMonoIsNeutral(t *testing.T) {
 // Position ab holds FOC-Stim's A-B edge (currents 1, 1, 0) whatever the
 // A/B relation, and never imitates a beat: there is one current path.
 func TestJoinedPositionAB(t *testing.T) {
-	cfg := config.Default()
+	cfg := config.Tuned()
 	cfg.Position = "ab"
 	res := run(t, 3, cfg, func(t float64) (float64, float64) {
 		return 0.4 * math.Sin(2*math.Pi*800*t), 0.4 * math.Sin(2*math.Pi*810*t)
@@ -372,7 +374,7 @@ func TestJoinedPositionAB(t *testing.T) {
 }
 
 func TestHighCarrierClamped(t *testing.T) {
-	cfg := config.Default()
+	cfg := config.Tuned()
 	res := run(t, 4, cfg, func(t float64) (float64, float64) {
 		v := 0.7 * (0.55 + 0.45*math.Sin(2*math.Pi*14*t)) * math.Sin(2*math.Pi*2400*t)
 		return v, v
@@ -396,7 +398,7 @@ func TestHighCarrierClamped(t *testing.T) {
 func TestEffectiveIntensityMatchesAcrossCarriers(t *testing.T) {
 	// Same peak current, 650 Hz square vs 650 Hz sine: effective intensity
 	// should differ by the charge ratio pi/2.
-	cfg := config.Default()
+	cfg := config.Tuned()
 	cfg.Circuit.Enabled = false
 	cfg.Intensity = "effective"
 	cfg.Normalize = "abs"
@@ -418,7 +420,7 @@ func TestEffectiveIntensityMatchesAcrossCarriers(t *testing.T) {
 
 // auto: independent A/B content (different carriers) is multiplexed ...
 func TestAutoMultiplexesIndependentContent(t *testing.T) {
-	cfg := config.Default() // overlap auto
+	cfg := config.Tuned() // overlap auto
 	cfg.Topology = "dual"
 	res := run(t, 6, cfg, func(t float64) (float64, float64) {
 		return 0.4 * math.Sin(2*math.Pi*800*t), 0.4 * math.Sin(2*math.Pi*900*t)
@@ -450,7 +452,7 @@ func TestAutoMultiplexesIndependentContent(t *testing.T) {
 
 // ... while mono content (A = B, even at different levels) is blended.
 func TestAutoBlendsMono(t *testing.T) {
-	cfg := config.Default()
+	cfg := config.Tuned()
 	cfg.Topology = "dual"
 	res := run(t, 6, cfg, func(t float64) (float64, float64) {
 		v := 0.4 * math.Sin(2*math.Pi*800*t)
@@ -478,7 +480,7 @@ func TestMajority(t *testing.T) {
 // abs with the auto reference maps full-scale audio to volume 1: a full-scale
 // square at the lowest carrier, through the circuit model when it is on.
 func TestAutoRefLevel(t *testing.T) {
-	cfg := config.Default()
+	cfg := config.Tuned()
 	if cfg.RefLevel != 0 {
 		t.Fatalf("default ref_level = %v, want 0 (auto)", cfg.RefLevel)
 	}
@@ -507,5 +509,77 @@ func TestAutoRefLevel(t *testing.T) {
 	cfg.RefLevel = 0.2
 	if got := RefLevel(cfg); got != 0.2 {
 		t.Errorf("explicit ref = %v, want 0.2", got)
+	}
+}
+
+// restimDefaultPlay simulates restim's default FOC-Stim processing of one
+// step (qt_ui/models/funscript_kit.py ranges, device/focstim/*_algorithm.py
+// with burst gap, pulse-frequency normalisation and tau 355 on): the funscript
+// values clipped to the kit ranges, and the delivered fraction of the waveform
+// amplitude and the actual pulse rate.
+func restimDefaultPlay(cfg config.Config, vol, fc, pf, pw float64) (level, rate float64) {
+	kit := config.RestimKitRanges
+	vol, fc = clamp(vol, kit["volume"]), clamp(fc, kit["frequency"])
+	pf, pw = clamp(pf, kit["pulse_frequency"]), clamp(clamp(pw, kit["pulse_width"]), config.Range{Min: 3, Max: 20})
+	fc = clamp(fc, config.Range{Min: 300, Max: cfg.RefCarrierHz}) // device wizard 300 - RefCarrierHz
+	level = vol * math.Min(physio.RestimDerating(cfg.RefCarrierHz, fc, 355e-6), 1)
+	w := math.Min(pw/fc, 0.035)
+	pause := clamp(1/math.Max(pf, 1), config.Range{Min: 0.005, Max: 1})
+	rate = 1 / (w + pause)
+	return level * physio.RestimPulseScale(rate), rate
+}
+
+// The -defaults target plays the recorded level and the intended rate through
+// restim's untouched volume tab and funscript kit.
+func TestRestimDefaultsRoundTrip(t *testing.T) {
+	cfg := config.Default()
+	gain := RestimGain(cfg)
+	if want := physio.RestimPulseScale(100) * physio.RestimDerating(2000, 500, 355e-6); math.Abs(gain-want) > 1e-12 {
+		t.Fatalf("RestimGain %v, want %v (100 Hz normalisation at a 500 Hz carrier)", gain, want)
+	}
+	for _, c := range []struct {
+		name     string
+		carrier  float64
+		rhythm   float64 // 0 = steady
+		wantRate [2]float64
+	}{
+		{"steady 650 Hz", 650, 0, [2]float64{60, 70}}, // 4 cycles + 10 ms gap at the minimum width
+		{"steady 1.5 kHz (kit ceiling 1 kHz)", 1500, 0, [2]float64{69, 71}},
+		{"20 Hz bursts at 800 Hz", 800, 20, [2]float64{19.5, 20.5}},
+	} {
+		res := run(t, 6, cfg, func(t float64) (float64, float64) {
+			v := 0.5 * math.Sin(2*math.Pi*c.carrier*t)
+			if c.rhythm > 0 && math.Mod(t*c.rhythm, 1) >= 0.5 {
+				v = 0
+			}
+			return v, v
+		})
+		for _, w := range res.Warnings {
+			if strings.Contains(w, "outside the funscript range") {
+				t.Errorf("%s: %s", c.name, w)
+			}
+		}
+		vol, fc := axis(res, "volume"), axis(res, "frequency")
+		pf, pw := axis(res, "pulse_frequency"), axis(res, "pulse_width")
+		var levels []float64
+		for i, tt := range vol.Times {
+			if tt < 1 || tt > 5 {
+				continue
+			}
+			lv, rate := restimDefaultPlay(cfg, vol.Values[i], fc.Values[i], pf.Values[i], pw.Values[i])
+			if rate < c.wantRate[0] || rate > c.wantRate[1] {
+				t.Errorf("%s at %.2f s: restim plays %.1f pulses/s, want %v", c.name, tt, rate, c.wantRate)
+				break
+			}
+			levels = append(levels, lv/gain)
+		}
+		if len(levels) == 0 {
+			continue
+		}
+		sort.Float64s(levels)
+		// the volume holds the slow envelope, i.e. the 0.5 peak
+		if m := levels[len(levels)/2]; math.Abs(m-0.5) > 0.03 {
+			t.Errorf("%s: restim delivers %.3f of the amplitude / gain, want the recorded 0.5", c.name, m)
+		}
 	}
 }

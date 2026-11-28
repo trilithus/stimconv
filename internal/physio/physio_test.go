@@ -46,3 +46,15 @@ func TestBeat(t *testing.T) {
 		t.Fatal("beat")
 	}
 }
+
+// Values from restim's PulseFrequencyCalibration.scale (reference/restim).
+func TestRestimPulseScale(t *testing.T) {
+	for _, c := range []struct{ hz, want float64 }{
+		{10, 0.9788192744173261}, {50, 0.9127778890446626}, {70, 0.8889422026651688},
+		{100, 0.8624278550477813}, {200, 0.8359701013436053},
+	} {
+		if got := RestimPulseScale(c.hz); math.Abs(got-c.want) > 1e-12 {
+			t.Errorf("RestimPulseScale(%g) = %v, want %v", c.hz, got, c.want)
+		}
+	}
+}

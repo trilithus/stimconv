@@ -41,6 +41,11 @@ current.
   recorded peak level as-is. The `*-normalized` presets scale each track to the
   full range instead, with strength-duration matched intensity that stays
   consistent with restim's tau calibration.
+- **Works with restim's defaults, or tuned for fidelity.** The default
+  `-defaults` presets need little to no change to restim: only the device
+  wizard (carrier range 300–2000 Hz, waveform amplitude). The *tuned* presets
+  (without `-defaults`) are more faithful but need restim's funscript kit and
+  volume tab changed as the report lists. See [restim settings](#restim-settings-defaults-or-tuned).
 - **FOC-Stim limits enforced.** Carrier 300–2000 Hz, pulse rate 1–200 Hz with
   at least 5 ms between pulses, width 3–20 cycles (at most 35 ms), rise 2–10
   cycles. Output is written for FOC-Stim firmware 2.x, which needs restim v1.67
@@ -67,13 +72,16 @@ separate content), and which preset fits.
 
 Beginners see the output type and a few basic options. **Expert mode** shows
 every setting, grouped, each with a short explanation and a reset button.
-Six built-in presets cover the common cases: `[tri-original]` (the
-default) and `[quad-original]` reproduce the recorded level as-is,
+Six built-in presets cover the common cases, each in a `-defaults` variant
+for an untouched restim and a tuned variant (see
+[restim settings](#restim-settings-defaults-or-tuned)):
+`[tri-original-defaults]` (the default) / `[tri-original]` and
+`[quad-original-defaults]` / `[quad-original]` reproduce the recorded level as-is,
 `[tri-original-smooth]` does so without imitating the beat between different
 carriers, `[quad-normalized]` / `[tri-normalized]` scale every track to
 the full volume range, and `[mono-original]` plays a mono track the way the
 original box did, on one channel: two electrodes, on FOC-Stim outputs A and B
-(output C stays unconnected) (CLI: `--preset tri-original`). Your own presets are
+(output C stays unconnected) (CLI: `--preset tri-original-defaults`). Your own presets are
 stored as `--config`-compatible JSON. The funscripts are written next to the
 input; tick **Write to a sub-folder** (CLI `--subfolder`) for a folder
 `<input name>`, and **Add preset to folder name** (`--preset-suffix`) for
@@ -115,10 +123,32 @@ stimconv cli --emit-config my.json        # write the effective configuration
 stimconv cli --config my.json track.mp3   # flags override the file
 ```
 
-The CLI prints the restim settings the output assumes. Select **FOC-Stim
+The CLI starts from `[tri-original-defaults]` unless `--preset` or `--config`
+says otherwise, and prints the restim settings the output assumes. Select **FOC-Stim
 4-phase** in restim for `dual` (the default) or **FOC-Stim 3-phase** for
 `joined`. If you write output with `--range axis=min:max`, set the same range
 in restim's funscript kit.
+
+## restim settings: defaults or tuned
+
+restim reads every funscript through its funscript kit (one linear range per
+axis) and scales the volume in its volume tab. The output has to be written
+for the settings it will be played with, so stimconv offers two targets
+(option **restim settings**, CLI `--restim-target`):
+
+| | `-defaults` presets (default) | tuned presets |
+|---|---|---|
+| restim changes | **Little to none**: only the device wizard (carrier range 300–2000 Hz, your amplitude) | Device wizard, **funscript kit ranges** (frequency 300–2000 Hz, pulse width 4–20) and the volume tab (tau 0, burst gap and pulse-frequency normalisation off) |
+| Carrier | 500–1000 Hz (restim's kit range) | 300–2000 Hz (FOC-Stim's full range) |
+| Pulse width | up to 10 cycles | up to 20 cycles |
+| Volume | pre-compensated for restim's tau and pulse-frequency scaling; volume 100% drives about 48% of the amplitude, so set the amplitude about twice as high | volume 100% drives the full amplitude |
+| Best for | sharing scripts, or any restim you don't want to reconfigure | the closest match to the original track, especially high-carrier tracks and long bursts |
+
+A tuned script played on an unchanged restim plays wrong: carriers are
+squeezed into 500–1000 Hz, pulses are cut to half their length, and restim's
+tau derating makes it noticeably weaker. Every report lists the restim
+settings its output expects and marks each one that differs from restim's
+defaults.
 
 ## Output
 

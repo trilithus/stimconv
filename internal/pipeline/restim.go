@@ -7,6 +7,7 @@ import (
 
 	"github.com/trilithus/stimconv/internal/config"
 	"github.com/trilithus/stimconv/internal/funscript"
+	"github.com/trilithus/stimconv/internal/mapping"
 )
 
 // RestimSetting is one restim setting the output depends on.
@@ -39,13 +40,7 @@ const (
 	restimCenterReduct = 0.07
 )
 
-var restimKitRanges = map[string]config.Range{
-	"alpha": {Min: -1, Max: 1}, "beta": {Min: -1, Max: 1},
-	"volume": {Min: 0, Max: 1}, "frequency": {Min: 500, Max: 1000},
-	"pulse_frequency": {Min: 0, Max: 100}, "pulse_width": {Min: 4, Max: 10},
-	"pulse_interval_random": {Min: 0, Max: 1}, "pulse_rise_time": {Min: 2, Max: 20},
-	"e1": {Min: 0, Max: 1}, "e2": {Min: 0, Max: 1}, "e3": {Min: 0, Max: 1}, "e4": {Min: 0, Max: 1},
-}
+var restimKitRanges = config.RestimKitRanges
 
 func onOff(b bool) string {
 	if b {
@@ -83,16 +78,31 @@ func RestimSettings(cfg config.Config, axes []*funscript.Axis) []RestimSetting {
 		}
 		lo, hi = math.Floor(lo), math.Ceil(hi)
 		add(wizard, "Minimum frequency [Hz]", fmt.Sprintf("%g or lower", lo), fmt.Sprintf("%g", restimMinCarrier), lo < restimMinCarrier)
-		if cfg.Intensity == "effective" {
+		if cfg.Intensity == "effective" || cfg.RestimDefaults() {
 			add(wizard, "Maximum frequency [Hz]", fmt.Sprintf("exactly %g (volume is tau-matched to it)", cfg.RefCarrierHz),
 				fmt.Sprintf("%g", restimMaxCarrier), cfg.RefCarrierHz != restimMaxCarrier)
 		} else {
 			add(wizard, "Maximum frequency [Hz]", fmt.Sprintf("%g or higher", hi), fmt.Sprintf("%g", restimMaxCarrier), hi > restimMaxCarrier)
 		}
 	}
-	add(wizard, "Waveform amplitude [mA]", "your choice: volume 100% drives this current", fmt.Sprintf("%g", restimAmplitudeMA), false)
+	if g := mapping.RestimGain(cfg); g < 1 {
+		add(wizard, "Waveform amplitude [mA]", fmt.Sprintf("your choice: a full-level recording drives %.0f%% of this current (the volume leaves headroom to undo restim's default tau and pulse-frequency scaling)", 100*g), fmt.Sprintf("%g", restimAmplitudeMA), false)
+	} else {
+		add(wizard, "Waveform amplitude [mA]", "your choice: volume 100% drives this current", fmt.Sprintf("%g", restimAmplitudeMA), false)
+	}
 
-	if cfg.Intensity == "effective" {
+	if cfg.RestimDefaults() {
+		// the volume is pre-divided by restim's default processing
+		tauNeed := fmt.Sprintf("%g (the volume undoes its carrier derating)", cfg.TauUS)
+		if cfg.Intensity == "effective" {
+			tauNeed = fmt.Sprintf("%g", cfg.TauUS)
+		}
+		add(vol, "Nerve time constant [µs]", tauNeed, fmt.Sprintf("%g", restimTauUS), cfg.TauUS != restimTauUS)
+		if byName["pulse_frequency"] != nil {
+			add(vol, "Normalize intensity for pulse frequency", "on (the volume undoes it)", onOff(restimPulseNorm), !restimPulseNorm)
+			add(vol, "Use burst gap instead of pulse frequency", "on (pulse_frequency holds 1 / gap)", onOff(restimBurstGapMode), !restimBurstGapMode)
+		}
+	} else if cfg.Intensity == "effective" {
 		add(vol, "Nerve time constant [µs]", fmt.Sprintf("%g", cfg.TauUS), fmt.Sprintf("%g", restimTauUS), cfg.TauUS != restimTauUS)
 	} else {
 		// restim derates the volume of carriers below its maximum by
@@ -100,7 +110,7 @@ func RestimSettings(cfg config.Config, axes []*funscript.Axis) []RestimSetting {
 		// volume plays as written (the recorded peak level)
 		add(vol, "Nerve time constant [µs]", "0 (no carrier derating; the volume is the recorded level)", fmt.Sprintf("%g", restimTauUS), true)
 	}
-	if byName["pulse_frequency"] != nil {
+	if byName["pulse_frequency"] != nil && !cfg.RestimDefaults() {
 		// the original's pulse rate is reproduced, so its effect on loudness
 		// already is; restim's normalisation would apply it a second time
 		add(vol, "Normalize intensity for pulse frequency", "off", onOff(restimPulseNorm), restimPulseNorm)

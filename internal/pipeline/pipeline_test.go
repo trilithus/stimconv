@@ -51,7 +51,7 @@ func TestConvertWritesFunscripts(t *testing.T) {
 	in := filepath.Join(dir, "track.wav")
 	writeWAV(t, in, 4)
 	for _, topo := range []string{"dual", "joined"} {
-		cfg := config.Default()
+		cfg := config.Tuned()
 		cfg.Topology = topo
 		var log bytes.Buffer
 		res, err := Convert(context.Background(), cfg, Options{Input: in, Preset: "p_" + topo, Subfolder: true, PresetSuffix: true}, &log)
@@ -81,7 +81,7 @@ func TestConvertCancelled(t *testing.T) {
 	writeWAV(t, in, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Convert(ctx, config.Default(), Options{Input: in}, &bytes.Buffer{}); err != context.Canceled {
+	if _, err := Convert(ctx, config.Tuned(), Options{Input: in}, &bytes.Buffer{}); err != context.Canceled {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }
@@ -103,7 +103,7 @@ func TestOutName(t *testing.T) {
 	dir := t.TempDir()
 	in := filepath.Join(dir, "PEP11.fr.wav")
 	writeWAV(t, in, 2)
-	res, err := Convert(context.Background(), config.Default(), Options{Input: in, OutName: "PEP11", Subfolder: true}, &bytes.Buffer{})
+	res, err := Convert(context.Background(), config.Tuned(), Options{Input: in, OutName: "PEP11", Subfolder: true}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestOutName(t *testing.T) {
 		}
 	}
 	out := t.TempDir()
-	if _, err := Convert(context.Background(), config.Default(), Options{Input: in, OutDir: out, OutName: "PEP11"}, &bytes.Buffer{}); err != nil {
+	if _, err := Convert(context.Background(), config.Tuned(), Options{Input: in, OutDir: out, OutName: "PEP11"}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(out, "PEP11.md")); err != nil {
@@ -127,7 +127,7 @@ func TestOutName(t *testing.T) {
 			t.Errorf("ValidateOutName(%q) accepted", bad)
 		}
 	}
-	if _, err := Convert(context.Background(), config.Default(), Options{Input: in, OutName: "../x"}, &bytes.Buffer{}); err == nil {
+	if _, err := Convert(context.Background(), config.Tuned(), Options{Input: in, OutName: "../x"}, &bytes.Buffer{}); err == nil {
 		t.Error("Convert accepted a path as OutName")
 	}
 }
@@ -143,7 +143,7 @@ func TestNextToInputAndStaleRemoval(t *testing.T) {
 	for _, k := range keep {
 		os.WriteFile(filepath.Join(dir, k), []byte("{}"), 0o644)
 	}
-	cfg := config.Default()
+	cfg := config.Tuned()
 	cfg.Topology = "dual"
 	res, err := Convert(context.Background(), cfg, Options{Input: in}, &bytes.Buffer{})
 	if err != nil {
@@ -208,7 +208,7 @@ func TestReadme(t *testing.T) {
 	dir := t.TempDir()
 	in := filepath.Join(dir, "my track.wav")
 	writeWAV(t, in, 2)
-	cfg := config.Default()
+	cfg := config.Tuned()
 	cfg.Topology, cfg.Gamma = "joined", 1.5
 
 	// default folder -> README.md
@@ -230,7 +230,7 @@ func TestReadme(t *testing.T) {
 		"| `gamma` | 1.5 | no (default 1) |",
 		"| `overlap` | auto (not used) | yes |", // dual-only option, topology is joined
 		"| `ifc` | beat | yes |",
-		"| `ranges.frequency.min` | 300 | yes |",
+		"| `ranges.frequency.min` | 300 | no (default 500) |", // a tuned config against the restim-defaults default
 		"`my track.alpha.funscript`",
 		"## Setup",
 	} {
@@ -286,7 +286,7 @@ func TestReadme(t *testing.T) {
 }
 
 func TestRestimSettings(t *testing.T) {
-	cfg := config.Default()
+	cfg := config.Tuned()
 	cfg.Intensity = "effective" // tau-matched volume
 	axes := []*funscript.Axis{
 		{Name: "frequency", Min: 300, Max: 2000, Values: []float64{250, 800, 2000}},
@@ -316,7 +316,7 @@ func TestRestimSettings(t *testing.T) {
 	}
 	// with plain peak current the volume is the recorded level, so restim's
 	// carrier derating must be off (tau 0)
-	cur := config.Default()
+	cur := config.Tuned()
 	for _, s := range RestimSettings(cur, axes) {
 		if s.Name == "Nerve time constant [µs]" && (!s.Change || !strings.HasPrefix(s.Need, "0 ")) {
 			t.Errorf("current intensity: tau row %+v, want 0 and a change", s)
@@ -324,6 +324,29 @@ func TestRestimSettings(t *testing.T) {
 	}
 	if s := got["Minimum frequency [Hz]"]; s.Need != "300 or lower" {
 		t.Errorf("min carrier need %q: values must be clamped to the written range", s.Need)
+	}
+}
+
+// A -defaults output asks only for the device wizard: the volume tab and
+// the funscript kit stay at restim's defaults.
+func TestRestimSettingsDefaultsTarget(t *testing.T) {
+	cfg := config.Default()
+	var axes []*funscript.Axis
+	for _, n := range []string{"volume", "alpha", "beta", "frequency", "pulse_frequency", "pulse_width", "pulse_rise_time", "pulse_interval_random"} {
+		r := cfg.Ranges[n]
+		axes = append(axes, &funscript.Axis{Name: n, Min: r.Min, Max: r.Max, Values: []float64{r.Min, r.Max}})
+	}
+	for _, s := range RestimSettings(cfg, axes) {
+		wantChange := s.Name == "Maximum frequency [Hz]" // tau derating is relative to it
+		if s.Change != wantChange {
+			t.Errorf("%s: change = %v, want %v (%+v)", s.Name, s.Change, wantChange, s)
+		}
+		if s.Change && s.Where != "Device wizard" {
+			t.Errorf("%s: only the device wizard may change", s.Name)
+		}
+		if s.Name == "Waveform amplitude [mA]" && !strings.Contains(s.Need, "48%") {
+			t.Errorf("amplitude row %q should give the headroom (48%%)", s.Need)
+		}
 	}
 }
 

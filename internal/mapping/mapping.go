@@ -77,7 +77,7 @@ func Map(f *analysis.Features, cfg config.Config) (*Result, error) {
 	var modeCount [numModes]int
 	var cnt counters
 	tau := cfg.TauUS * 1e-6
-	foc := config.FOCLimits
+	foc := cfg.Limits()
 	prevAlpha, prevBeta := 0.0, 0.0
 	var prevE = [4]float64{1, 1, 1, 1}
 
@@ -91,7 +91,7 @@ func Map(f *analysis.Features, cfg config.Config) (*Result, error) {
 		// channels and limits it hits
 		var sc counters
 		for c := 0; c < 2; c++ {
-			states[i][c] = channelAt(f, c, t, step, cfg, tau, &sc)
+			states[i][c] = channelAt(f, c, t, step, cfg, tau, foc, &sc)
 		}
 		cnt.widthClamp += min(sc.widthClamp, 1)
 		cnt.riseClamp += min(sc.riseClamp, 1)
@@ -206,6 +206,9 @@ func Map(f *analysis.Features, cfg config.Config) (*Result, error) {
 	}
 	holdThroughSilence(vol, carrier, pf, pw, pr, rnd)
 	normalizeVolume(vol, cfg)
+	if cfg.RestimDefaults() {
+		compensateRestim(vol, carrier, pf, pw, cfg)
+	}
 
 	res := &Result{ModeTime: map[string]float64{}, Multiplexed: float64(muxSteps) / float64(n)}
 	for m, c := range modeCount {
@@ -231,15 +234,14 @@ func Map(f *analysis.Features, cfg config.Config) (*Result, error) {
 		add("pulse_rise_time", pr)
 		add("pulse_interval_random", rnd)
 	}
-	res.Warnings = append(res.Warnings, cnt.warnings()...)
+	res.Warnings = append(res.Warnings, cnt.warnings(cfg, foc)...)
 	res.Warnings = append(res.Warnings, rangeWarnings(res.Axes)...)
 	return res, nil
 }
 
 // channelAt evaluates one channel at time t.
-func channelAt(f *analysis.Features, c int, t, step float64, cfg config.Config, tau float64, cnt *counters) chanState {
+func channelAt(f *analysis.Features, c int, t, step float64, cfg config.Config, tau float64, foc map[string]config.Range, cnt *counters) chanState {
 	ch := &f.Ch[c]
-	foc := config.FOCLimits
 	var s chanState
 	s.carrier = analysis.At(ch.Carrier, analysis.HopRate, t)
 	ff := analysis.At(ch.FormFactor, analysis.HopRate, t)
@@ -297,7 +299,7 @@ func channelAt(f *analysis.Features, c int, t, step float64, cfg config.Config, 
 			s.rnd = math.Min(j, 1)
 		}
 	} else {
-		s.pf, s.w = continuousTrain(fc, cfg)
+		s.pf, s.w = continuousTrain(fc, cfg, foc)
 		s.r = foc["pulse_rise_time"].Min
 	}
 	return s
@@ -309,8 +311,7 @@ func channelAt(f *analysis.Features, c int, t, step float64, cfg config.Config, 
 // minimum pause, so most of the time carries current; the fixed-rate train
 // fills ContinuousPulseHz except for the pause (90% of it on firmware 1.x,
 // which has none).
-func continuousTrain(fc float64, cfg config.Config) (pf, w float64) {
-	foc := config.FOCLimits
+func continuousTrain(fc float64, cfg config.Config, foc map[string]config.Range) (pf, w float64) {
 	maxW := math.Min(foc["pulse_width"].Max, config.FOCMaxPulseS*fc)
 	if cfg.LongestPulse() {
 		// restim reads the carrier and width clipped to the funscript ranges
@@ -550,20 +551,31 @@ func normalizeVolume(vol []float64, cfg config.Config) {
 	}
 }
 
-func (c counters) warnings() []string {
+func (c counters) warnings(cfg config.Config, lim map[string]config.Range) []string {
 	var w []string
 	pct := func(k int) float64 { return 100 * float64(k) / float64(max(c.n, 1)) }
+	// with restim's default funscript kit, its ranges are the tighter limit
+	whose := func(axis string) string {
+		if lim[axis] != config.FOCLimits[axis] {
+			return "restim's default funscript kit"
+		}
+		return "FOC-Stim"
+	}
 	if c.carHi > 0 {
-		w = append(w, fmt.Sprintf("%.1f%% of the time the original carrier exceeds FOC-Stim's %g Hz maximum and was clamped", pct(c.carHi), config.FOCLimits["frequency"].Max))
+		w = append(w, fmt.Sprintf("%.1f%% of the time the original carrier exceeds %s's %g Hz maximum and was clamped", pct(c.carHi), whose("frequency"), lim["frequency"].Max))
 	}
 	if c.carrierLow > 0 {
-		w = append(w, fmt.Sprintf("%.1f%% of the time the original carrier is below FOC-Stim's %g Hz minimum and was clamped", pct(c.carrierLow), config.FOCLimits["frequency"].Min))
+		w = append(w, fmt.Sprintf("%.1f%% of the time the original carrier is below %s's %g Hz minimum and was clamped", pct(c.carrierLow), whose("frequency"), lim["frequency"].Min))
 	}
 	if c.widthClamp > 0 {
-		w = append(w, fmt.Sprintf("%.1f%% of the time rhythm bursts are longer than FOC-Stim's pulse width limit (20 cycles / 35 ms) and were shortened; --rhythm volume keeps their full length", pct(c.widthClamp)))
+		w = append(w, fmt.Sprintf("%.1f%% of the time rhythm bursts are longer than %s's pulse width limit (%g cycles / 35 ms) and were shortened; --rhythm volume keeps their full length", pct(c.widthClamp), whose("pulse_width"), lim["pulse_width"].Max))
 	}
 	if pct(c.pauseClamp) >= 0.1 { // a few steps change nothing audible
-		w = append(w, fmt.Sprintf("%.1f%% of the time rhythm bursts left less than FOC-Stim's %g ms minimum pause; they were shortened to keep the rate, or the rate was lowered where they could not be", pct(c.pauseClamp), config.FOCMinPauseS*1000))
+		src := "FOC-Stim's"
+		if cfg.MinPauseS() > config.FOCMinPauseS {
+			src = "restim's default burst gap's" // pulse_frequency range max -> minimum gap
+		}
+		w = append(w, fmt.Sprintf("%.1f%% of the time rhythm bursts left less than %s %g ms minimum pause; they were shortened to keep the rate, or the rate was lowered where they could not be", pct(c.pauseClamp), src, cfg.MinPauseS()*1000))
 	}
 	if c.riseClamp > 0 {
 		w = append(w, fmt.Sprintf("%.1f%% of the time burst attacks exceed FOC-Stim's rise time limit (10 cycles) and were clamped", pct(c.riseClamp)))
@@ -593,4 +605,50 @@ func rangeWarnings(axes []*funscript.Axis) []string {
 		}
 	}
 	return w
+}
+
+// RestimGain is the factor RestimTarget "defaults" scales the volume by to
+// leave headroom for compensating restim's default processing: volume 1
+// then drives this fraction of restim's waveform amplitude, at every carrier
+// and pulse rate. It is the smallest product of restim's volume factors over
+// the carriers and rates the funscript ranges allow (the lowest carrier for
+// the tau derating with "current" intensity, the highest rate for the
+// pulse-frequency normalisation), so a full-level step never needs more
+// than volume 1. 1 for the "tuned" target.
+func RestimGain(cfg config.Config) float64 {
+	if !cfg.RestimDefaults() {
+		return 1
+	}
+	lim := cfg.Limits()
+	g := physio.RestimPulseScale(math.Min(cfg.MaxPulseHz(), 1/cfg.MinPauseS()))
+	if cfg.Intensity != "effective" {
+		// "effective" volume is written for restim's derating already
+		g *= physio.RestimDerating(cfg.RefCarrierHz, lim["frequency"].Min, cfg.TauUS*1e-6)
+	}
+	return g
+}
+
+// compensateRestim makes restim's default volume tab play what the axes
+// describe. With "Use burst gap" on, restim reads pulse_frequency as 1 / pause
+// (its pulse rate becoming 1 / (width + pause)), so pulse_frequency becomes
+// the pause that keeps the intended rate. The volume is divided by the
+// pulse-frequency normalisation restim applies at that rate and, for
+// "current" intensity, by its tau derating at the carrier, then scaled by
+// RestimGain. Width and carrier are taken as restim reads them: clipped to
+// the funscript ranges, the width to restim's 3-20 cycles and 35 ms.
+func compensateRestim(vol, carrier, pf, pw []float64, cfg config.Config) {
+	tau := cfg.TauUS * 1e-6
+	gain := RestimGain(cfg)
+	pwLim := config.Range{Min: config.FOCLimits["pulse_width"].Min, Max: config.FOCLimits["pulse_width"].Max}
+	for i := range vol {
+		fc := clamp(carrier[i], cfg.Ranges["frequency"])
+		w := math.Min(clamp(clamp(pw[i], cfg.Ranges["pulse_width"]), pwLim)/fc, config.FOCMaxPulseS)
+		pause := math.Max(1/pf[i]-w, cfg.MinPauseS())
+		pf[i] = 1 / pause
+		c := physio.RestimPulseScale(1 / (w + pause))
+		if cfg.Intensity != "effective" {
+			c *= math.Min(physio.RestimDerating(cfg.RefCarrierHz, fc, tau), 1) // restim clips it
+		}
+		vol[i] = math.Min(vol[i]*gain/c, 1)
+	}
 }

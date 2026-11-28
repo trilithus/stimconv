@@ -69,6 +69,9 @@ func buildOptions() []Option {
 		str("topology", "Output", "Quad-phase: channel A on e1/e2 and B on e3/e4 (restim FOC-Stim 4-phase). Tri-phase: commons tied, written as alpha/beta (restim FOC-Stim 3-phase).",
 			GroupOutput, false, nil, func(c *Config) *string { return &c.Topology },
 			Choice{"dual", "Quad-phase (4 electrodes, FOC-Stim 4-phase)"}, Choice{"joined", "Tri-phase (commons joined, FOC-Stim 3-phase)"}),
+		str("restim_target", "restim settings", "tuned: the output expects the restim settings the report lists (tau 0, burst gap and pulse-frequency normalisation off, funscript kit ranges as below); best fidelity. defaults: only the device wizard is changed (carrier limits, maximum at the reference carrier, and the amplitude); restim's volume tab and funscript kit stay at their defaults. The carrier and pulse width then stay inside the kit ranges (500-1000 Hz, 4-10 cycles), pulse_frequency is written as restim's burst gap, and the volume is pre-compensated for restim's tau and pulse-frequency scaling, which costs headroom: volume 100% drives about half the amplitude.",
+			GroupOutput, false, nil, func(c *Config) *string { return &c.RestimTarget },
+			Choice{"tuned", "tuned (change restim as the report lists)"}, Choice{"defaults", "restim defaults (device wizard only)"}),
 		{Key: "firmware", Label: "FOC-Stim firmware", Help: "The firmware the pulse timing is written for, recorded in the report. 2.x (with restim v1.67) pauses at least 5 ms between pulses; 1.x (with restim v1.66) has no minimum pause and accepts at most 100 pulses/s. " + MinFirmware.String() + " is the oldest supported firmware.",
 			Group: GroupOutput, Kind: Enum, Advanced: true, Choices: firmwareChoices(),
 			Get: func(c *Config) any {
@@ -121,10 +124,10 @@ func buildOptions() []Option {
 			GroupMixing, true, isJoined, func(c *Config) *string { return &c.IFC },
 			Choice{"beat", "beat"}, Choice{"off", "off"}),
 
-		num("tau_us", "Chronaxie tau (µs)", "Nerve chronaxie; must match restim's tau setting.",
-			GroupLevel, true, func(c Config) bool { return c.Intensity == "effective" }, func(c *Config) *float64 { return &c.TauUS }),
+		num("tau_us", "Chronaxie tau (µs)", "Nerve chronaxie; must match restim's tau setting (restim's default is 355).",
+			GroupLevel, true, func(c Config) bool { return c.Intensity == "effective" || c.RestimDefaults() }, func(c *Config) *float64 { return &c.TauUS }),
 		num("ref_carrier_hz", "Reference carrier (Hz)", "Carrier at which restim applies no tau derating (FOC maximum carrier).",
-			GroupLevel, true, func(c Config) bool { return c.Intensity == "effective" }, func(c *Config) *float64 { return &c.RefCarrierHz }),
+			GroupLevel, true, func(c Config) bool { return c.Intensity == "effective" || c.RestimDefaults() }, func(c *Config) *float64 { return &c.RefCarrierHz }),
 		num("ref_level", "Reference level", "abs normalisation: level mapped to volume 1. 0 = auto: the level of full-scale audio (a full-scale square at FOC-Stim's lowest carrier through the circuit model), so a track peaking at half scale reaches about half volume.",
 			GroupLevel, true, func(c Config) bool { return c.Normalize == "abs" }, func(c *Config) *float64 { return &c.RefLevel }),
 		num("silence_db", "Silence threshold (dB)", "Envelope below the track maximum by this many dB is silence.",

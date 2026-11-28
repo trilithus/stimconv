@@ -49,8 +49,8 @@ func TestValidateName(t *testing.T) {
 			t.Errorf("%q accepted", bad)
 		}
 	}
-	if FolderName(Default) != "tri-original" || FolderName("[tri-original]") != "tri-original" ||
-		FolderName("my-preset") != "my-preset" || FolderName("bad name") != "tri-original" {
+	if FolderName(Default) != "tri-original-defaults" || FolderName("[tri-original]") != "tri-original" ||
+		FolderName("my-preset") != "my-preset" || FolderName("bad name") != "tri-original-defaults" {
 		t.Error("FolderName")
 	}
 }
@@ -93,8 +93,30 @@ func TestBuiltins(t *testing.T) {
 			t.Errorf("%s: position %q, want %q", b.Name, b.Config().Position, want)
 		}
 	}
-	// every built-in has a -fw2-70hz copy with restim's pulse width range
-	for _, b := range Builtins[:len(Builtins)/2] {
+	// every base built-in has a -fw2-70hz copy with restim's pulse width range
+	// and a -defaults copy for an untouched restim
+	base := Builtins[len(Builtins)/3 : 2*len(Builtins)/3] // -defaults copies come first
+	for _, b := range base {
+		c, ok := Lookup(strings.TrimSuffix(b.Name, "]") + "-defaults]")
+		if !ok {
+			t.Errorf("%s: no -defaults copy", b.Name)
+			continue
+		}
+		want, got := b.Config(), c.Config()
+		if got.RestimTarget != "defaults" || got.Validate() != nil {
+			t.Errorf("%s copy = %+v", b.Name, got)
+		}
+		for k, r := range got.Ranges {
+			if r != config.RestimKitRanges[k] {
+				t.Errorf("%s copy: range %s = %v, want restim's %v", b.Name, k, r, config.RestimKitRanges[k])
+			}
+		}
+		got.RestimTarget, got.Ranges = want.RestimTarget, want.Ranges
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s copy differs in more than the restim target", b.Name)
+		}
+	}
+	for _, b := range base {
 		c, ok := Lookup(strings.TrimSuffix(b.Name, "]") + "-fw2-70hz]")
 		if !ok {
 			t.Errorf("%s: no -fw2-70hz copy", b.Name)

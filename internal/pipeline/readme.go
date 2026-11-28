@@ -72,7 +72,11 @@ func writeReadme(path string, cfg config.Config, info readmeInfo) error {
 	}
 	fmt.Fprintf(&b, "2. Set up restim as in the table below. ")
 	if changes > 0 {
-		fmt.Fprintf(&b, "**%d settings differ from restim's defaults** and are marked **change**; the rest can stay as they are.\n", changes)
+		if changes == 1 {
+			fmt.Fprintf(&b, "**1 setting differs from restim's defaults** and is marked **change**; the rest can stay as they are.\n")
+		} else {
+			fmt.Fprintf(&b, "**%d settings differ from restim's defaults** and are marked **change**; the rest can stay as they are.\n", changes)
+		}
 	} else {
 		fmt.Fprintf(&b, "Everything matches restim's defaults.\n")
 	}

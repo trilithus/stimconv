@@ -45,6 +45,18 @@ func RestimDerating(maxHz, hz, tau float64) float64 {
 	return (hz*tau + 0.5) / (maxHz*tau + 0.5)
 }
 
+// RestimPulseScale reproduces restim's
+// stim_math/pulse_frequency_calibration.py PulseFrequencyCalibration.scale:
+// the volume factor restim applies at an actual pulse rate of hz when
+// "Normalize intensity for pulse frequency" is on (restim clips it to <= 1).
+func RestimPulseScale(hz float64) float64 {
+	norm := func(f float64) float64 {
+		f = math.Max(0, math.Min(f, 175))
+		return .9115 + .00203*f - 0.00000576*f*f
+	}
+	return math.Min(norm(0)/norm(hz), 1)
+}
+
 // Beat returns the interferential beat frequency of two carriers.
 func Beat(fA, fB float64) float64 { return math.Abs(fA - fB) }
 

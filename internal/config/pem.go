@@ -49,12 +49,15 @@ func DecodePEM(data []byte) (Embedded, error) {
 			continue
 		}
 		e := Embedded{Config: Default()}
-		e.Config.ContinuousPulse, e.Config.Firmware = "", FirmwareVersion{} // see Unmarshal
+		e.Config.ContinuousPulse, e.Config.Firmware, e.Config.RestimTarget = "", FirmwareVersion{}, "" // see Unmarshal
 		if err := json.Unmarshal(b.Bytes, &e); err != nil {
 			return Embedded{}, fmt.Errorf("settings block: %w", err)
 		}
 		if e.Config.ContinuousPulse == "" {
 			e.Config.ContinuousPulse = "rate"
+		}
+		if e.Config.RestimTarget == "" {
+			e.Config.RestimTarget = "tuned"
 		}
 		return e, e.Config.Validate()
 	}

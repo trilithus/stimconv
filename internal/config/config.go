@@ -78,6 +78,18 @@ type Config struct {
 	// 1, 1, 0), so current flows only between outputs A and B and C can stay
 	// unconnected: how the original box played a mono track on one channel.
 	Position string `json:"position"`
+	// RestimTarget is the restim setup the output is written for.
+	// "tuned" (default) expects the restim settings the report lists (tau 0,
+	// burst gap and pulse-frequency normalisation off, funscript kit ranges
+	// equal to Ranges). "defaults" leaves restim's volume tab and funscript
+	// kit untouched: only the device wizard (carrier limits, with the maximum
+	// at RefCarrierHz, and the amplitude) is expected to change. The carrier
+	// and pulse width then stay inside Ranges (set to restim's kit defaults
+	// by the -defaults presets), pulse_frequency is written as the burst gap
+	// restim's default reads it as, and the volume is pre-divided by restim's
+	// pulse-frequency normalisation and (with "current" intensity) its tau
+	// derating. That needs headroom: see mapping.RestimGain.
+	RestimTarget string `json:"restim_target"`
 
 	// Intensity: "current" (peak electrode current) or "effective"
 	// (strength-duration weighted charge; restim's TauCalibration then
@@ -124,13 +136,68 @@ const (
 	FOCMinPauseS = 0.005 // shortest pause between pulses (s), firmware 2.x
 )
 
+// RestimKitRanges are restim's default funscript kit ranges
+// (reference/restim qt_ui/models/funscript_kit.py).
+var RestimKitRanges = map[string]Range{
+	"alpha": {Min: -1, Max: 1}, "beta": {Min: -1, Max: 1},
+	"volume": {Min: 0, Max: 1}, "frequency": {Min: 500, Max: 1000},
+	"pulse_frequency": {Min: 0, Max: 100}, "pulse_width": {Min: 4, Max: 10},
+	"pulse_interval_random": {Min: 0, Max: 1}, "pulse_rise_time": {Min: 2, Max: 20},
+	"e1": {Min: 0, Max: 1}, "e2": {Min: 0, Max: 1}, "e3": {Min: 0, Max: 1}, "e4": {Min: 0, Max: 1},
+}
+
+// RestimDefaults reports whether c targets restim's default volume tab and
+// funscript kit (RestimTarget "defaults").
+func (c Config) RestimDefaults() bool { return c.RestimTarget == "defaults" }
+
 // MinPauseS is the shortest pause between pulses on c's firmware: 5 ms on
-// 2.x, none on 1.x.
+// 2.x, none on 1.x. With restim's default burst gap, restim reads
+// pulse_frequency as 1 / pause, so the funscript range's maximum rate also
+// sets a minimum pause (100 -> 10 ms).
 func (c Config) MinPauseS() float64 {
+	p := FOCMinPauseS
 	if c.fw1() {
-		return 0
+		p = 0
 	}
-	return FOCMinPauseS
+	if r := c.Ranges["pulse_frequency"]; c.RestimDefaults() && r.Max > 0 {
+		p = max(p, 1/r.Max)
+	}
+	return p
+}
+
+// Limits are the axis limits the mapping keeps to: FOC-Stim's, and for
+// RestimDefaults also the frequency and pulse_width funscript ranges, since
+// restim's default kit clips them there.
+func (c Config) Limits() map[string]Range {
+	l := make(map[string]Range, len(FOCLimits))
+	for k, v := range FOCLimits {
+		l[k] = v
+	}
+	if c.RestimDefaults() {
+		for _, k := range []string{"frequency", "pulse_width"} {
+			if r, ok := c.Ranges[k]; ok {
+				l[k] = Range{max(l[k].Min, r.Min), min(l[k].Max, r.Max)}
+			}
+		}
+	}
+	return l
+}
+
+// RestimDefaultsRanges turns c into a RestimTarget "defaults" config with
+// restim's default funscript kit ranges.
+func RestimDefaultsRanges(c Config) Config {
+	c.RestimTarget = "defaults"
+	r := make(map[string]Range, len(c.Ranges))
+	for k, v := range c.Ranges {
+		r[k] = v
+	}
+	for k, v := range RestimKitRanges {
+		if _, ok := r[k]; ok {
+			r[k] = v
+		}
+	}
+	c.Ranges = r
+	return c
 }
 
 // MaxPulseHz is the highest pulse rate c's firmware accepts.
@@ -152,16 +219,21 @@ func (c Config) fw1() bool { return !c.Firmware.IsZero() && c.Firmware.Major < 2
 // 90% of the period.
 func (c Config) FW1() bool { return c.fw1() }
 
-// Default returns the default configuration, the "original" settings: the
-// volume follows the audio's peak level as recorded (abs against full scale,
-// gamma 1, no circuit model, plain peak current). Listening tests found that
-// the circuit model and effective intensity over-weight square waves, which
-// unbalanced tracks mixing waveforms. presets.Builtins derives the other
-// built-in presets from it. Ranges default to restim's funscript kit
-// defaults (qt_ui/models/funscript_kit.py), except pulse_width, which goes
-// up to FOC-Stim's 20 cycles so long rhythm bursts are not clipped (the
-// report asks for the same range in restim).
-func Default() Config {
+// Default returns the default configuration: the "original" settings
+// (Tuned) for an untouched restim (RestimTarget "defaults", restim's
+// funscript kit ranges), so the end user only changes restim's device wizard.
+func Default() Config { return RestimDefaultsRanges(Tuned()) }
+
+// Tuned returns the "original" settings for a restim set up as the report
+// lists (RestimTarget "tuned"): the volume follows the audio's peak level as
+// recorded (abs against full scale, gamma 1, no circuit model, plain peak
+// current). Listening tests found that the circuit model and effective
+// intensity over-weight square waves, which unbalanced tracks mixing
+// waveforms. presets.Builtins derives the built-in presets from it. The
+// frequency range is FOC-Stim's full 300-2000 Hz and pulse_width goes up to
+// 20 cycles so long rhythm bursts are not clipped; the report asks for the
+// same ranges in restim's funscript kit.
+func Tuned() Config {
 	return Config{
 		Topology:          "joined",
 		Overlap:           "auto",
@@ -176,6 +248,7 @@ func Default() Config {
 		ContinuousPulseHz: 70,
 		IFC:               "beat",
 		Position:          "track",
+		RestimTarget:      "tuned",
 		Intensity:         "current",
 		TauUS:             355,
 		RefCarrierHz:      2000,
@@ -249,15 +322,19 @@ func Rate70(c Config) Config {
 }
 
 // Unmarshal merges JSON over c. A file without continuous_pulse predates
-// the option and was made with the "rate" train. A file without firmware keeps it zero
+// the option and was made with the "rate" train; one without restim_target
+// was made for the "tuned" restim settings (its ranges are always stored). A file without firmware keeps it zero
 // (unrecorded), so UpgradeFirmware can flag it.
 func Unmarshal(b []byte, c *Config) error {
-	c.ContinuousPulse, c.Firmware = "", FirmwareVersion{}
+	c.ContinuousPulse, c.Firmware, c.RestimTarget = "", FirmwareVersion{}, ""
 	if err := json.Unmarshal(b, c); err != nil {
 		return err
 	}
 	if c.ContinuousPulse == "" {
 		c.ContinuousPulse = "rate"
+	}
+	if c.RestimTarget == "" { // predates restim_target: written for tuned restim settings
+		c.RestimTarget = "tuned"
 	}
 	return nil
 }
@@ -292,6 +369,7 @@ func (c Config) Validate() error {
 		oneOf("intensity", c.Intensity, "current", "effective"),
 		oneOf("normalize", c.Normalize, "peak", "p99", "abs"),
 		oneOf("continuous_pulse", c.ContinuousPulse, "longest", "rate"),
+		oneOf("restim_target", c.RestimTarget, "tuned", "defaults"),
 	} {
 		if e != nil {
 			return e
@@ -300,6 +378,13 @@ func (c Config) Validate() error {
 	for _, k := range []string{"frequency", "pulse_frequency", "pulse_width", "pulse_rise_time"} {
 		if r, ok := c.Ranges[k]; !ok || r.Max <= r.Min {
 			return fmt.Errorf("invalid range for %s", k)
+		}
+	}
+	if c.RestimDefaults() {
+		for k, r := range c.Limits() {
+			if r.Max < r.Min {
+				return fmt.Errorf("range for %s lies outside FOC-Stim's %g..%g", k, FOCLimits[k].Min, FOCLimits[k].Max)
+			}
 		}
 	}
 	if !c.Firmware.IsZero() && c.Firmware.Major < 1 {
